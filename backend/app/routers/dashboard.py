@@ -1,0 +1,69 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+from ..database import get_db
+from ..models import Case
+from ..schemas import DashboardStats, CaseListOut
+
+router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
+
+
+@router.get("/stats", response_model=DashboardStats)
+def get_dashboard_stats(db: Session = Depends(get_db)):
+    in_progress = db.query(Case).filter(Case.status == "in_progress").count()
+    to_verify = db.query(Case).filter(Case.status == "in_review").count()
+    completed = db.query(Case).filter(Case.status == "completed").count()
+    pending = db.query(Case).filter(Case.status == "pending").count()
+    total = db.query(Case).count()
+
+    pinned_numbers = ["10482", "10479", "10475"]
+    pinned_cases = db.query(Case).filter(Case.case_number.in_(pinned_numbers)).all()
+    pinned_dict = {c.case_number: c for c in pinned_cases}
+
+    ordered_recent = []
+    for num in pinned_numbers:
+        if num in pinned_dict:
+            ordered_recent.append(pinned_dict[num])
+
+    if len(ordered_recent) < 5:
+        others = (
+            db.query(Case)
+            .filter(~Case.case_number.in_(pinned_numbers))
+            .order_by(Case.created_at.desc())
+            .limit(5 - len(ordered_recent))
+            .all()
+        )
+        ordered_recent.extend(others)
+
+    result_cases = []
+    for c in ordered_recent:
+        result_cases.append(
+            CaseListOut(
+                id=c.id,
+                case_number=c.case_number,
+                title=c.title,
+                case_type=c.case_type,
+                status=c.status,
+                department=c.department,
+                priority=c.priority,
+                assigned_to=c.assigned_to,
+                requested_amount=c.requested_amount,
+                loan_term_months=c.loan_term_months,
+                interest_rate_annual=c.interest_rate_annual,
+                currency=c.currency,
+                scenario_tag=c.scenario_tag,
+                created_at=c.created_at,
+                updated_at=c.updated_at,
+                client=c.client,
+                documents_count=len(c.documents),
+                has_ai_analysis=len(c.ai_analyses) > 0
+            )
+        )
+
+    return DashboardStats(
+        in_progress=in_progress,
+        to_verify=to_verify,
+        completed=completed,
+        pending=pending,
+        total_cases=total,
+        recent_cases=result_cases
+    )
